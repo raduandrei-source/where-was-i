@@ -1,0 +1,273 @@
+/* Where Was I – background plugin.
+ * Remembers, for every file, the place of the last edit (and the last cursor place)
+ * and, when the file is opened again, asks whether to go back there.
+ *
+ * - The file is identified by its full path (desktop editors: AscDesktopEditor.LocalFileGetSourcePath).
+ *   Documents never saved (no path) are not tracked.
+ * - The place is kept as the document position plus up to 40 characters of the paragraph
+ *   before and after the caret; at opening the text is searched and the match nearest to the
+ *   old position wins, so the place is found again if text was added or removed above it.
+ * - Edits are detected from the keys typed in the document (and paste / cut / drop);
+ *   moving the cursor only updates the "last cursor place".
+ * - Everything is stored in the plugin's localStorage; nothing is written into the document. */
+(function (window) {
+  "use strict";
+
+  var P = window.Asc.plugin;
+  var KEY = "whereWasI.v1";
+  var MAX_DOCS = 400;      // oldest entries are dropped beyond this
+  var MIN_POS = 300;       // closer than this to the top: nothing to resume
+  var DEBOUNCE = 1200;     // ms after the last key / click before the place is read
+
+  var ready = false;       // false until the question at opening has been answered
+  var dirty = false;       // a key that changes the text was pressed since the last read
+  var timer = null, reading = false, readAgain = false;
+  var win = null, mark = null, hooked = false, prev = null;
+
+  /* ------------------------------------------------------------ storage */
+  function loadAll() {
+    try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { return {}; }
+  }
+  function saveAll(all) {
+    var keys = Object.keys(all);
+    if (keys.length > MAX_DOCS) {
+      keys.sort(function (a, b) { return (all[a].t || 0) - (all[b].t || 0); });
+      keys.slice(0, keys.length - MAX_DOCS).forEach(function (k) { delete all[k]; });
+    }
+    try { localStorage.setItem(KEY, JSON.stringify(all)); } catch (e) {}
+  }
+  function filePath() {
+    var p = "";
+    try { p = window.parent.AscDesktopEditor.LocalFileGetSourcePath() || ""; } catch (e) {}
+    if (!p) { try { p = window.AscDesktopEditor.LocalFileGetSourcePath() || ""; } catch (e) {} }
+    return p;
+  }
+  function docKey() {
+    var p = filePath();
+    return p ? p.replace(/\\/g, "/").toLowerCase() : "";
+  }
+
+  /* ------------------------------------------------------------ editor commands */
+  function cmd(fn, scope) {
+    return new Promise(function (resolve) {
+      window.Asc.scope = scope || {};
+      try {
+        P.callCommand(fn, false, false, function (r) {
+          var o = null;
+          try { o = typeof r === "string" ? JSON.parse(r) : r; } catch (e) {}
+          resolve(o);
+        });
+      } catch (e) { resolve(null); }
+    });
+  }
+
+  /* Runs inside the editor. Reads the caret place; returns "" when there is no
+   * usable caret in the main text (caret in a header, footnote, text box…).
+   * Document positions are not text offsets: every boundary between runs takes a
+   * position too, so the position "n characters after start" is found by a binary
+   * search on the length of GetRange(start, x).GetText(). */
+  function readPlace() {
+    var d = Api.GetDocument();
+    function len(a, b) { var r = d.GetRange(a, b); return r ? (r.GetText() || "").length : -1; }
+    function advance(a, n) {
+      if (n <= 0) return a;
+      var lo = a + n, hi = a + n + 32;
+      while (len(a, hi) >= 0 && len(a, hi) < n && hi < a + 8 * n + 256) hi += hi - a;
+      while (lo < hi) { var mid = (lo + hi) >> 1; if (len(a, mid) >= n) hi = mid; else lo = mid + 1; }
+      return lo;
+    }
+    var p = d.GetCurrentParagraph();
+    if (!p) return "";
+    var pr = p.GetRange();
+    var ps = pr ? pr.GetStartPos() : -1;
+    if (typeof ps !== "number" || ps < 0) return "";
+    var txt = (p.GetText() || "").replace(/\r?\n$/, "");
+    // With a plain caret GetRangeBySelect gives only the paragraph; the caret offset
+    // is found from the parts of the sentence before and after it.
+    var off = 0;
+    var sb = d.GetCurrentSentence("before") || "", sa = d.GetCurrentSentence("after") || "";
+    var i = (sb + sa) ? txt.indexOf(sb + sa) : -1;
+    if (i >= 0) off = i + sb.length;
+    else if (sb && txt.indexOf(sb) >= 0) off = txt.indexOf(sb) + sb.length;
+    var pos = advance(ps, off);
+    // the caret must really be in the main text (not in a header, footnote…)
+    if (txt) {
+      var n = Math.max(off, Math.min(20, txt.length));
+      var head = d.GetRange(ps, advance(ps, n));
+      if (!head || head.GetText() !== txt.slice(0, n)) return "";
+    }
+    return JSON.stringify({ pos: pos, ps: ps, txt: txt.length > 400 ? txt.slice(0, 400) : txt,
+      before: txt.slice(Math.max(0, off - 40), off), after: txt.slice(off, off + 40),
+      page: d.GetCurrentPage() });
+  }
+
+  /* Runs inside the editor. Moves the caret to the remembered place.
+   * The end of a Search result is exactly the caret place after the found text, so the
+   * text before the caret is searched (next to the match of before+after nearest to the
+   * old position); with no text before, the start of the text after is used. */
+  function goPlace() {
+    var m = Asc.scope.mark, d = Api.GetDocument();
+    var b = m.before || "", a = m.after || "";
+    function find(text) { try { return d.Search(text, true) || []; } catch (e) { return []; } }
+    function nearest(list, pos) {
+      var best = null, dist = Infinity;
+      for (var i = 0; i < list.length; i++) {
+        var dd = Math.abs(list[i].GetStartPos() - pos);
+        if (dd < dist) { dist = dd; best = list[i]; }
+      }
+      return best;
+    }
+    var target = -1, how = "found", r;
+    if ((b + a).length >= 6 && (r = nearest(find(b + a), m.pos - b.length))) {
+      var rb = b ? nearest(find(b), r.GetStartPos()) : null;
+      target = rb ? rb.GetEndPos() : r.GetStartPos();
+    }
+    if (target < 0 && b.length >= 12 && (r = nearest(find(b), m.pos - b.length))) target = r.GetEndPos();
+    if (target < 0 && a.length >= 12 && (r = nearest(find(a), m.pos))) target = r.GetStartPos();
+    if (target < 0) {
+      var end = d.GetRange().GetEndPos();
+      target = Math.max(0, Math.min(m.pos, end - 1)); how = "approx";
+    }
+    // first a place further down, so that the editor scrolls past the target;
+    // the second command (moveTo) then brings the caret back with the line well inside the view
+    var last = d.GetRange().GetEndPos() - 1;
+    d.MoveCursorToPos(Math.max(target, Math.min(target + 1100, last)));
+    return JSON.stringify({ ok: true, how: how, pos: target });
+  }
+  function moveTo() {
+    Api.GetDocument().MoveCursorToPos(Asc.scope.pos);
+    return "";
+  }
+
+  /* ------------------------------------------------------------ tracking */
+  function schedule() {
+    if (!ready) return;
+    clearTimeout(timer);
+    timer = setTimeout(read, DEBOUNCE);
+  }
+  function markEdit() { if (!ready) return; dirty = true; schedule(); }
+
+  function read() {
+    if (reading) { readAgain = true; return; }
+    var key = docKey();
+    if (!key) return;
+    reading = true;
+    var wasDirty = dirty; dirty = false;
+    cmd(readPlace).then(function (o) {
+      reading = false;
+      if (o && typeof o.pos === "number") {
+        // without key events (polling), an edit = same paragraph, different text
+        if (!hooked && prev && prev.ps === o.ps && prev.txt !== o.txt) wasDirty = true;
+        prev = o;
+        var place = { pos: o.pos, before: o.before, after: o.after, page: o.page, t: Date.now() };
+        var all = loadAll(), rec = all[key] || {};
+        rec.cursor = place;
+        if (wasDirty) rec.edit = place;
+        rec.t = place.t;
+        rec.name = filePath().replace(/^.*[\\/]/, "");
+        all[key] = rec;
+        saveAll(all);
+      } else if (wasDirty) {
+        dirty = true;  // could not read (header, picture…): try again at the next key
+      }
+      if (readAgain) { readAgain = false; schedule(); }
+    });
+  }
+
+  var NAV = /^(Arrow|Page|Home$|End$|Shift|Control|Alt|Meta|OS$|Escape|F\d+$|CapsLock|NumLock|ScrollLock|Insert|ContextMenu|Pause|PrintScreen|Unidentified|AudioVolume|Media)/;
+
+  function inDocument(e) {
+    var t = e.target;
+    if (!t || !t.closest) return true;
+    return !!t.closest("#editor_sdk");
+  }
+  function onKey(e) {
+    if (!inDocument(e)) return;
+    var k = e.key || "";
+    if (e.ctrlKey || e.metaKey) {
+      if (/^[xvzy]$/i.test(k) || k === "Backspace" || k === "Delete" || k === "Enter") markEdit();
+      else schedule();
+      return;
+    }
+    if (NAV.test(k)) schedule(); else markEdit();
+  }
+  function onEditEvent(e) { if (inDocument(e)) markEdit(); }
+  function onClick(e) { if (inDocument(e)) schedule(); }
+
+  function hook() {
+    var doc = null;
+    try { doc = window.parent.document; if (!doc.body) doc = null; } catch (e) { doc = null; }
+    if (doc) {
+      doc.addEventListener("keydown", onKey, true);
+      ["paste", "cut", "drop", "compositionend"].forEach(function (ev) { doc.addEventListener(ev, onEditEvent, true); });
+      doc.addEventListener("pointerup", onClick, true);
+      doc.addEventListener("mouseup", onClick, true);
+      hooked = true;
+    } else {
+      setInterval(function () { if (ready) read(); }, 4000);
+    }
+  }
+
+  /* ------------------------------------------------------------ question at opening */
+  function fmtDate(t) {
+    var d = new Date(t), now = new Date();
+    var hm = ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2);
+    var day = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    if (t >= day) return "today at " + hm;
+    if (t >= day - 864e5) return "yesterday at " + hm;
+    var M = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    return d.getDate() + " " + M[d.getMonth()] + (d.getFullYear() !== now.getFullYear() ? " " + d.getFullYear() : "") + " at " + hm;
+  }
+
+  function ask() {
+    var key = docKey();
+    var rec = key ? loadAll()[key] : null;
+    mark = rec && (rec.edit || rec.cursor);
+    if (!mark || mark.pos < MIN_POS || !(mark.before || mark.after)) { ready = true; return; }
+    var info = {
+      kind: rec.edit ? "edit" : "cursor",
+      before: mark.before, after: mark.after,
+      when: fmtDate(mark.t), page: (mark.page | 0) + 1
+    };
+    var theme = (P.theme && P.theme.type) || "light";
+    var url = location.href.replace(/index\.html.*$/, "prompt.html") +
+      "?theme-type=" + encodeURIComponent(theme) + "&d=" + encodeURIComponent(JSON.stringify(info));
+    win = new window.Asc.PluginWindow();
+    win.show({
+      url: url,
+      description: "Where Was I",
+      isVisual: true,
+      isModal: true,
+      EditorsSupport: ["word"],
+      size: [440, 140],
+      buttons: [{ text: "Go there", primary: true }, { text: "Not now", primary: false }]
+    });
+  }
+
+  P.button = function (id, windowId) {
+    if (win && windowId == win.id) {
+      try { win.close(); } catch (e) {}
+      win = null;
+      if (id === 0 && mark) {
+        cmd(goPlace, { mark: mark }).then(function (o) {
+          if (!o || typeof o.pos !== "number") { ready = true; return; }
+          setTimeout(function () {
+            cmd(moveTo, { pos: o.pos }).then(function () { ready = true; });
+          }, 250);
+        });
+      } else {
+        ready = true;
+      }
+      return;
+    }
+    if (windowId) { P.executeMethod("CloseWindow", [windowId]); return; }
+  };
+
+  P.init = function () {
+    hook();
+    setTimeout(ask, 700);
+  };
+
+  // for testing from the developer tools
+  window.whereWasI = { read: read, ask: ask, all: loadAll, key: docKey, state: function () { return { ready: ready, hooked: hooked, dirty: dirty }; } };
+})(window);

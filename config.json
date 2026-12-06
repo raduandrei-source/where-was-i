@@ -1,0 +1,23 @@
+{
+  "name": "Where Was I",
+  "guid": "asc.{41B9BDF7-D029-4259-AF3F-AC161BBEF87B}",
+  "version": "1.0.0",
+  "offered": "TUIASI – Radu",
+  "minVersion": "8.2.0",
+  "baseUrl": "",
+  "variations": [
+    {
+      "description": "Remembers where you last edited each document and offers to take you back there when you open it again.",
+      "url": "index.html",
+      "type": "background",
+      "isViewer": false,
+      "isVisual": false,
+      "EditorsSupport": ["word"],
+      "initDataType": "none",
+      "initData": "",
+      "isUpdateOleOnResize": false,
+      "icons": "resources/%theme-type%(light|dark)/icon%scale%(default).%extension%(png)",
+      "buttons": []
+    }
+  ]
+}
