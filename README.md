@@ -24,8 +24,8 @@ open the file again it asks whether you want to go back there. While you work, A
   gone, the cursor goes to the old position.
 - **Back and Forward (1.1).** When the cursor jumps (you follow a link, for instance to a glossary or a footnote
   section, click an entry in the table of contents, press Ctrl+End, or click two pages away), the place you left is
-  remembered. **Alt+←** takes you back there, to the same character, and **Alt+→** forward again, like in a web
-  browser; several jumps can be undone one after the other. The same two commands are in the right-click menu
+  remembered; after a Ctrl+click on a link it is the very character you clicked (1.1.1). **Alt+←** takes you back
+  there, to the same character, and **Alt+→** forward again, like in a web browser; several jumps can be undone one after the other. The same two commands are in the right-click menu
   (*Back to where you were*, *Forward again*) whenever there is somewhere to go. Moves made while typing do not
   count, and with nothing to go back to Alt+← stays a plain arrow key. The list lasts while the document is open.
 - **Leaves the document alone.** Nothing is written into the file and no Undo steps are added. The places are kept
@@ -36,7 +36,7 @@ that have never been saved are not tracked.
 
 ## Install
 
-1. Download `where-was-i-1.1.0.plugin` from the [Releases page](https://github.com/raduandrei-source/where-was-i/releases).
+1. Download `where-was-i-1.1.1.plugin` from the [Releases page](https://github.com/raduandrei-source/where-was-i/releases).
 2. In ONLYOFFICE: **Plugins → Settings → Add plugin** and choose the file.
 
 Or copy the files of this repository into

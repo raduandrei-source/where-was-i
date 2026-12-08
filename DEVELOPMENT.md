@@ -16,6 +16,18 @@
   cannot be read at the moment of the click (`callCommand` runs after the editor has already moved it), so the place
   left behind is the last one read. Alt+Left / Alt+Right are caught in the capture phase on `window.parent.document`
   only when there is somewhere to go; otherwise the editor gets them (it treats them as plain arrows).
+- A Ctrl+click on a link first puts the cursor at the start of the paragraph (on mousedown) and follows the link on
+  mouseup, so the place read before the jump is the paragraph start, not the word. Since 1.1.1 a Ctrl+click on an
+  internal link is taken over in the capture phase on `window.parent` (before the editor's handlers): the real
+  pointer and mouse events of that click are dropped, a plain click (`pointerdown`/`mousedown`/`pointerup`/`mouseup`)
+  is dispatched at the same point, which the editor accepts and which puts the cursor on the clicked character, that
+  place goes on the back list, and the link is followed with `ApiDocument.GetBookmark(name).GoTo()`, which lands
+  where the editor's own follow does. A replayed Ctrl+click right after the plain one is not followed by the editor
+  (it counts as a double click), hence `GoTo`.
+- The bookmark comes from the link tooltip, which the editor shows as soon as the mouse is over a link:
+  `.link-tooltip.in .tooltip-inner` starts with a text node `#bookmark` (then `<br><b>Press Ctrl and click link</b>`).
+  External links, links with their own screen tip and hidden bookmarks (`_Toc…`, unreadable through the API) are
+  left to the editor. The editor's internal objects are minified, so the link under the cursor cannot be asked for.
 - When going back, the pre-move is placed on the side the view comes from (650 positions above the target when
   coming from below), so the line ends in the upper part of the view rather than at the edge.
 - Context menu items need `"events": ["onContextMenuShow", "onContextMenuClick"]` in `config.json`; the editor
@@ -32,6 +44,9 @@ The `.plugin` package is a zip of the plugin files at its root: `config.json`, `
 `prompt.*`, `prompt-*`, `resources/`. It does not include `README.md`, `DEVELOPMENT.md`, `LICENSE` or `.git`.
 
 ## Tested
+
+1.1.1, 2026-12-08: a real Ctrl+click in the middle of a glossary link (page 35 → 110), Alt+← back to that character
+(`georefe|rențierea`), a second Ctrl+click on another link, Alt+→ and Alt+← again, plain clicks afterwards.
 
 1.1.0, 2026-12-08: Ctrl+click on a glossary link (page 35 → 114) and Alt+← back to the same character, Ctrl+click on
 a table-of-contents entry and back, Alt+→ forward, the right-click item *Back to where you were*, Alt+← with an

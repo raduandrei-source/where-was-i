@@ -12,7 +12,12 @@
  * - Everything is stored in the plugin's localStorage; nothing is written into the document.
  * - Back / Forward (1.1.0): a jump of the cursor (a link followed, the glossary, a search, a click
  *   pages away) puts the place left behind on a "back" list for this session. Alt+Left goes back
- *   there, Alt+Right forward again; the same two commands are in the right-click menu. */
+ *   there, Alt+Right forward again; the same two commands are in the right-click menu.
+ * - Links (1.1.1): on its own, a Ctrl+click on a link puts the caret at the start of the paragraph
+ *   before the editor follows the link, so Back would land there. A Ctrl+click on an internal link
+ *   (the link's tooltip reads "#bookmark") is therefore taken over: a plain click is replayed at
+ *   the same point (the caret goes to the clicked character), that place goes on the back list,
+ *   and the bookmark is reached with ApiBookmark.GoTo(), which lands where the editor would. */
 (function (window) {
   "use strict";
 
@@ -32,6 +37,8 @@
   var win = null, mark = null, hooked = false, prev = null;
   var back = [], fwd = [];  // places left behind by jumps, this session only
   var navigating = false, skipJump = false;
+  var synth = false;        // true while our own replayed mouse events are being dispatched
+  var swallow = false, swallowTimer = null;  // the rest of a taken-over Ctrl+click is dropped
 
   /* ------------------------------------------------------------ storage */
   function loadAll() {
@@ -150,6 +157,12 @@
     Api.GetDocument().MoveCursorToPos(Asc.scope.pos);
     return "";
   }
+  function goBookmark() {
+    var b = null;
+    try { b = Api.GetDocument().GetBookmark(Asc.scope.name); } catch (e) {}
+    if (!b) return JSON.stringify({ ok: false });
+    return JSON.stringify({ ok: !!b.GoTo() });
+  }
 
   /* ------------------------------------------------------------ tracking */
   function schedule(ms) {
@@ -224,7 +237,77 @@
     if (NAV.test(k)) schedule(); else markEdit();
   }
   function onEditEvent(e) { if (inDocument(e)) markEdit(); }
-  function onClick(e) { if (inDocument(e) && e.button !== 2) schedule(DEBOUNCE_CLICK); }
+  function onClick(e) { if (!synth && inDocument(e) && e.button !== 2) schedule(DEBOUNCE_CLICK); }
+
+  /* ------------------------------------------------------------ Ctrl+click on a link */
+  // The editor shows a tooltip over a link ("#bookmark" + "Press Ctrl and click link") as soon as
+  // the mouse is on it; its first line names the bookmark of an internal link. Hidden bookmarks
+  // (_Toc…, _Ref…) cannot be reached through the API, so those links are left to the editor.
+  function linkAnchor() {
+    var doc = window.parent.document;
+    var t = doc.querySelector(".link-tooltip.in");
+    if (!t || !t.offsetParent) return null;
+    var inner = t.querySelector(".tooltip-inner"), f = inner && inner.firstChild;
+    var s = f && f.nodeType === 3 ? (f.nodeValue || "").trim() : "";
+    return /^#[^\s_#][^\s#]*$/.test(s) ? s.slice(1) : null;
+  }
+  function stop(e) {
+    e.preventDefault(); e.stopPropagation(); if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+  }
+  function endSwallow() { swallow = false; clearTimeout(swallowTimer); }
+  function replayClick(e) {
+    var W = window.parent, x = e.clientX, y = e.clientY;
+    var el = W.document.elementFromPoint(x, y) || e.target;
+    var base = { clientX: x, clientY: y, screenX: e.screenX, screenY: e.screenY, bubbles: true, cancelable: true,
+      composed: true, view: W, button: 0, pointerId: e.pointerId || 1, pointerType: "mouse", isPrimary: true };
+    synth = true;
+    try {
+      [["pointerdown", W.PointerEvent, 1], ["mousedown", W.MouseEvent, 1],
+       ["pointerup", W.PointerEvent, 0], ["mouseup", W.MouseEvent, 0]].forEach(function (s) {
+        var o = {}; for (var k in base) o[k] = base[k];
+        o.buttons = s[2];
+        el.dispatchEvent(new s[1](s[0], o));
+      });
+    } catch (err) {}
+    synth = false;
+  }
+  function onPointer(e) {
+    if (synth) return;
+    if (swallow) {
+      stop(e);
+      if (e.type === "click" || e.type === "dblclick") endSwallow();
+      return;
+    }
+    if (e.type !== "pointerdown" && e.type !== "mousedown") return;
+    if (!ready || navigating || e.button !== 0 || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey) return;
+    if (!inDocument(e)) return;
+    var anchor = linkAnchor();
+    if (!anchor) return;
+    stop(e);
+    swallow = true;
+    clearTimeout(swallowTimer);
+    swallowTimer = setTimeout(endSwallow, 2000);
+    followLink(e, anchor);
+  }
+  function followLink(e, anchor) {
+    navigating = true;
+    clearTimeout(timer);
+    replayClick(e);   // the caret goes to the clicked character
+    cmd(readPlace).then(function (o) {
+      var here = o && typeof o.pos === "number" ? o : null;
+      return cmd(goBookmark, { name: anchor }).then(function (g) {
+        if (g && g.ok && here) {
+          back.push(placeOf(here));
+          if (back.length > MAX_BACK) back.shift();
+          fwd = [];
+        }
+        if (here) prev = here;
+        navigating = false;
+        skipJump = !!(g && g.ok);
+        read();
+      });
+    });
+  }
 
   /* ------------------------------------------------------------ back / forward */
   function navigate(dir) {
@@ -268,6 +351,10 @@
       ["paste", "cut", "drop", "compositionend"].forEach(function (ev) { doc.addEventListener(ev, onEditEvent, true); });
       doc.addEventListener("pointerup", onClick, true);
       doc.addEventListener("mouseup", onClick, true);
+      // on the window, capture phase: runs before the editor's own mouse handlers
+      ["pointerdown", "mousedown", "pointerup", "mouseup", "click", "dblclick"].forEach(function (ev) {
+        window.parent.addEventListener(ev, onPointer, true);
+      });
       hooked = true;
     } else {
       setInterval(function () { if (ready) read(); }, 4000);
