@@ -11,6 +11,16 @@
   `Search` result is exactly the cursor place after the found text, so the place is restored with `Search`.
 - After `MoveCursorToPos` the editor scrolls just enough to show the cursor, so the line ends up at the bottom edge.
   The plugin first moves about 1100 characters further down, then back, so the line lands well inside the view.
+- Back / Forward: the place is read 350 ms after a click (1.2 s after a key); a move of more than 4000
+  positions or 2 pages that is not typing counts as a jump and the previous place goes on the back list. The cursor
+  cannot be read at the moment of the click (`callCommand` runs after the editor has already moved it), so the place
+  left behind is the last one read. Alt+Left / Alt+Right are caught in the capture phase on `window.parent.document`
+  only when there is somewhere to go; otherwise the editor gets them (it treats them as plain arrows).
+- When going back, the pre-move is placed on the side the view comes from (650 positions above the target when
+  coming from below), so the line ends in the upper part of the view rather than at the edge.
+- Context menu items need `"events": ["onContextMenuShow", "onContextMenuClick"]` in `config.json`; the editor
+  reads this when a document is opened, so an already open document does not get the events after an update.
+  `onContextMenuShow` gives `{type: "Target" | "Selection" | "Header" | …}`.
 - The file path comes from `AscDesktopEditor.LocalFileGetSourcePath()` in the editor frame (`window.parent`).
 
 ## Versions and cache
@@ -23,6 +33,11 @@ The `.plugin` package is a zip of the plugin files at its root: `config.json`, `
 
 ## Tested
 
+1.1.0, 2026-12-08: Ctrl+click on a glossary link (page 35 → 114) and Alt+← back to the same character, Ctrl+click on
+a table-of-contents entry and back, Alt+→ forward, the right-click item *Back to where you were*, Alt+← with an
+empty list still moves the cursor one character.
+
+1.0.0: 
 ONLYOFFICE Desktop 10.0, 2026-12-06: starts by itself when a file is opened, the question window with the text
 snippet, the jump from page 1 to page 6 to the exact character, finding the place after the text moved, start and
 end of a paragraph, text that is gone (approximate place), one Ctrl+Z still undoes the user's typing.

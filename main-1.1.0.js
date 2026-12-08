@@ -9,7 +9,10 @@
  *   old position wins, so the place is found again if text was added or removed above it.
  * - Edits are detected from the keys typed in the document (and paste / cut / drop);
  *   moving the cursor only updates the "last cursor place".
- * - Everything is stored in the plugin's localStorage; nothing is written into the document. */
+ * - Everything is stored in the plugin's localStorage; nothing is written into the document.
+ * - Back / Forward (1.1.0): a jump of the cursor (a link followed, the glossary, a search, a click
+ *   pages away) puts the place left behind on a "back" list for this session. Alt+Left goes back
+ *   there, Alt+Right forward again; the same two commands are in the right-click menu. */
 (function (window) {
   "use strict";
 
@@ -17,12 +20,18 @@
   var KEY = "whereWasI.v1";
   var MAX_DOCS = 400;      // oldest entries are dropped beyond this
   var MIN_POS = 300;       // closer than this to the top: nothing to resume
-  var DEBOUNCE = 1200;     // ms after the last key / click before the place is read
+  var DEBOUNCE = 1200;     // ms after the last key before the place is read
+  var DEBOUNCE_CLICK = 350; // ms after a click (a link followed shows up quickly as a jump)
+  var JUMP_POS = 4000;     // a move this far (document positions, ~2 pages) is a jump…
+  var JUMP_PAGES = 2;      // …and so is a move of this many pages
+  var MAX_BACK = 30;
 
   var ready = false;       // false until the question at opening has been answered
   var dirty = false;       // a key that changes the text was pressed since the last read
   var timer = null, reading = false, readAgain = false;
   var win = null, mark = null, hooked = false, prev = null;
+  var back = [], fwd = [];  // places left behind by jumps, this session only
+  var navigating = false, skipJump = false;
 
   /* ------------------------------------------------------------ storage */
   function loadAll() {
@@ -128,10 +137,13 @@
       var end = d.GetRange().GetEndPos();
       target = Math.max(0, Math.min(m.pos, end - 1)); how = "approx";
     }
-    // first a place further down, so that the editor scrolls past the target;
-    // the second command (moveTo) then brings the caret back with the line well inside the view
+    // first a place past the target (below it when coming from above, above it when coming
+    // from below), so that the editor scrolls past the target; the second command (moveTo)
+    // then brings the caret back with the line well inside the view
     var last = d.GetRange().GetEndPos() - 1;
-    d.MoveCursorToPos(Math.max(target, Math.min(target + 1100, last)));
+    var lead = typeof Asc.scope.lead === "number" ? Asc.scope.lead : 1100;
+    if (typeof Asc.scope.from === "number" && Asc.scope.from > target) lead = -lead;
+    d.MoveCursorToPos(Math.max(0, Math.min(target + lead, last)));
     return JSON.stringify({ ok: true, how: how, pos: target });
   }
   function moveTo() {
@@ -140,10 +152,14 @@
   }
 
   /* ------------------------------------------------------------ tracking */
-  function schedule() {
+  function schedule(ms) {
     if (!ready) return;
     clearTimeout(timer);
-    timer = setTimeout(read, DEBOUNCE);
+    timer = setTimeout(read, ms || DEBOUNCE);
+  }
+  function placeOf(o) { return { pos: o.pos, before: o.before, after: o.after, page: o.page }; }
+  function isJump(a, b) {
+    return Math.abs(b.pos - a.pos) > JUMP_POS || Math.abs((b.page | 0) - (a.page | 0)) >= JUMP_PAGES;
   }
   function markEdit() { if (!ready) return; dirty = true; schedule(); }
 
@@ -158,6 +174,13 @@
       if (o && typeof o.pos === "number") {
         // without key events (polling), an edit = same paragraph, different text
         if (!hooked && prev && prev.ps === o.ps && prev.txt !== o.txt) wasDirty = true;
+        // a jump that is not the result of typing: the place left behind goes on the back list
+        if (prev && !wasDirty && !skipJump && isJump(prev, o)) {
+          back.push(placeOf(prev));
+          if (back.length > MAX_BACK) back.shift();
+          fwd = [];
+        }
+        skipJump = false;
         prev = o;
         var place = { pos: o.pos, before: o.before, after: o.after, page: o.page, t: Date.now() };
         var all = loadAll(), rec = all[key] || {};
@@ -184,6 +207,15 @@
   function onKey(e) {
     if (!inDocument(e)) return;
     var k = e.key || "";
+    // Alt+Left / Alt+Right: back / forward (otherwise the editor treats them as plain arrows)
+    if (e.altKey && !e.ctrlKey && !e.shiftKey && !e.metaKey && (k === "ArrowLeft" || k === "ArrowRight")) {
+      var list = k === "ArrowLeft" ? back : fwd;
+      if (ready && (list.length || navigating)) {
+        e.preventDefault(); e.stopPropagation(); if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+        navigate(k === "ArrowLeft" ? -1 : 1);
+        return;
+      }
+    }
     if (e.ctrlKey || e.metaKey) {
       if (/^[xvzy]$/i.test(k) || k === "Backspace" || k === "Delete" || k === "Enter") markEdit();
       else schedule();
@@ -192,7 +224,41 @@
     if (NAV.test(k)) schedule(); else markEdit();
   }
   function onEditEvent(e) { if (inDocument(e)) markEdit(); }
-  function onClick(e) { if (inDocument(e)) schedule(); }
+  function onClick(e) { if (inDocument(e) && e.button !== 2) schedule(DEBOUNCE_CLICK); }
+
+  /* ------------------------------------------------------------ back / forward */
+  function navigate(dir) {
+    if (navigating || !ready) return;
+    var from = dir < 0 ? back : fwd, to = dir < 0 ? fwd : back;
+    if (!from.length) return;
+    navigating = true;
+    clearTimeout(timer);
+    // the place we leave (read now, the last read may be older than the last click)
+    cmd(readPlace).then(function (o) {
+      var here = o && typeof o.pos === "number" ? placeOf(o) : (prev ? placeOf(prev) : null);
+      var target = from.pop();
+      if (here) { to.push(here); if (to.length > MAX_BACK) to.shift(); }
+      return cmd(goPlace, { mark: target, lead: 650, from: here ? here.pos : undefined }).then(function (g) {
+        if (!g || typeof g.pos !== "number") { navigating = false; return; }
+        setTimeout(function () {
+          cmd(moveTo, { pos: g.pos }).then(function () {
+            navigating = false;
+            skipJump = true;   // the move just made is not a new jump
+            read();
+          });
+        }, 250);
+      });
+    });
+  }
+
+  function contextMenu(options) {
+    if (!ready || !options || (!back.length && !fwd.length)) return;
+    if (options.type && !/^(Target|Selection|Hyperlink)$/.test(options.type)) return;
+    var items = [];
+    if (back.length) items.push({ id: "wwiBack", text: "Back to where you were (Alt+←)" });
+    if (fwd.length) items.push({ id: "wwiForward", text: "Forward again (Alt+→)" });
+    P.executeMethod("AddContextMenuItem", [{ guid: P.guid, items: items }]);
+  }
 
   function hook() {
     var doc = null;
@@ -265,9 +331,15 @@
 
   P.init = function () {
     hook();
+    try {
+      P.attachEvent("onContextMenuShow", contextMenu);
+      P.attachContextMenuClickEvent("wwiBack", function () { navigate(-1); });
+      P.attachContextMenuClickEvent("wwiForward", function () { navigate(1); });
+    } catch (e) {}
     setTimeout(ask, 700);
   };
 
   // for testing from the developer tools
-  window.whereWasI = { read: read, ask: ask, all: loadAll, key: docKey, state: function () { return { ready: ready, hooked: hooked, dirty: dirty }; } };
+  window.whereWasI = { read: read, ask: ask, all: loadAll, key: docKey, navigate: navigate,
+    state: function () { return { ready: ready, hooked: hooked, dirty: dirty, back: back.slice(), fwd: fwd.slice(), prev: prev && placeOf(prev) }; } };
 })(window);
