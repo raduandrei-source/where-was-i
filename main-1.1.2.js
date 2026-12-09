@@ -334,12 +334,17 @@
     });
   }
 
+  /* Always answers, with an empty list when there is nothing to add: the editor waits for every
+     plugin that listens to onContextMenuShow, and one that stays silent hides the items of all
+     the others (1.1.2). */
   function contextMenu(options) {
-    if (!ready || !options || (!back.length && !fwd.length)) return;
-    if (options.type && !/^(Target|Selection|Hyperlink)$/.test(options.type)) return;
     var items = [];
-    if (back.length) items.push({ id: "wwiBack", text: "Back to where you were (Alt+←)" });
-    if (fwd.length) items.push({ id: "wwiForward", text: "Forward again (Alt+→)" });
+    var show = ready && options && (back.length || fwd.length) &&
+      !(options.type && !/^(Target|Selection|Hyperlink)$/.test(options.type));
+    if (show) {
+      if (back.length) items.push({ id: "wwiBack", text: "Back to where you were (Alt+←)" });
+      if (fwd.length) items.push({ id: "wwiForward", text: "Forward again (Alt+→)" });
+    }
     P.executeMethod("AddContextMenuItem", [{ guid: P.guid, items: items }]);
   }
 

@@ -36,7 +36,7 @@ that have never been saved are not tracked.
 
 ## Install
 
-1. Download `where-was-i-1.1.1.plugin` from the [Releases page](https://github.com/raduandrei-source/where-was-i/releases).
+1. Download `where-was-i-1.1.2.plugin` from the [Releases page](https://github.com/raduandrei-source/where-was-i/releases).
 2. In ONLYOFFICE: **Plugins → Settings → Add plugin** and choose the file.
 
 Or copy the files of this repository into

@@ -33,6 +33,9 @@
 - Context menu items need `"events": ["onContextMenuShow", "onContextMenuClick"]` in `config.json`; the editor
   reads this when a document is opened, so an already open document does not get the events after an update.
   `onContextMenuShow` gives `{type: "Target" | "Selection" | "Header" | …}`.
+- The editor waits for an answer from every plugin that listens to `onContextMenuShow`: a plugin that returns
+  without calling `AddContextMenuItem` hides the items of all the other plugins. Since 1.1.2 the plugin always
+  answers, with an empty `items` list when it has nothing to add.
 - The file path comes from `AscDesktopEditor.LocalFileGetSourcePath()` in the editor frame (`window.parent`).
 
 ## Versions and cache
@@ -44,6 +47,8 @@ The `.plugin` package is a zip of the plugin files at its root: `config.json`, `
 `prompt.*`, `prompt-*`, `resources/`. It does not include `README.md`, `DEVELOPMENT.md`, `LICENSE` or `.git`.
 
 ## Tested
+
+1.1.2, 2026-12-09: with Back/Forward empty, the right-click item of another plugin (Keep Superscript) shows.
 
 1.1.1, 2026-12-08: a real Ctrl+click in the middle of a glossary link (page 35 → 110), Alt+← back to that character
 (`georefe|rențierea`), a second Ctrl+click on another link, Alt+→ and Alt+← again, plain clicks afterwards.
