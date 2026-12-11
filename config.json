@@ -1,13 +1,13 @@
 {
   "name": "Where Was I",
   "guid": "asc.{41B9BDF7-D029-4259-AF3F-AC161BBEF87B}",
-  "version": "1.1.2",
+  "version": "1.2.0",
   "offered": "TUIASI – Radu",
   "minVersion": "8.2.0",
   "baseUrl": "",
   "variations": [
     {
-      "description": "Remembers where you last edited each document and offers to take you back there when you open it again. Alt+Left takes you back after a jump (a link, the glossary, a search), Alt+Right forward again.",
+      "description": "Remembers where you last edited each document and offers to take you back there when you open it again. Alt+Left takes you back after a jump (a link, the glossary, a search that lands pages away), Alt+Right forward again.",
       "url": "index.html",
       "type": "background",
       "isViewer": false,

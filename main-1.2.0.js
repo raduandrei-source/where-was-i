@@ -17,7 +17,12 @@
  *   before the editor follows the link, so Back would land there. A Ctrl+click on an internal link
  *   (the link's tooltip reads "#bookmark") is therefore taken over: a plain click is replayed at
  *   the same point (the caret goes to the clicked character), that place goes on the back list,
- *   and the bookmark is reached with ApiBookmark.GoTo(), which lands where the editor would. */
+ *   and the bookmark is reached with ApiBookmark.GoTo(), which lands where the editor would.
+ * - Search (1.2.0): a search moves the selection without any key or click in the document, so the
+ *   plugin listens to the editor's asc_onSetSearchCurrent (a match is selected: search bar, its
+ *   arrows, Enter, the results list). One search is one jump: the place before the search goes on
+ *   the back list once, as soon as a match lands two pages or more away, and the matches visited
+ *   after it are not added. The search ends when you type or click in the document again. */
 (function (window) {
   "use strict";
 
@@ -39,6 +44,8 @@
   var navigating = false, skipJump = false;
   var synth = false;        // true while our own replayed mouse events are being dispatched
   var swallow = false, swallowTimer = null;  // the rest of a taken-over Ctrl+click is dropped
+  var pending = false;      // a read is scheduled but has not run yet
+  var search = null;        // { origin, pushed } while a search is being used
 
   /* ------------------------------------------------------------ storage */
   function loadAll() {
@@ -168,15 +175,34 @@
   function schedule(ms) {
     if (!ready) return;
     clearTimeout(timer);
+    pending = true;
     timer = setTimeout(read, ms || DEBOUNCE);
+  }
+  // a read still waiting for its delay is done now (before a search can move the caret away)
+  function flush() {
+    if (pending && ready && !navigating) { clearTimeout(timer); read(); }
   }
   function placeOf(o) { return { pos: o.pos, before: o.before, after: o.after, page: o.page }; }
   function isJump(a, b) {
     return Math.abs(b.pos - a.pos) > JUMP_POS || Math.abs((b.page | 0) - (a.page | 0)) >= JUMP_PAGES;
   }
+  function pushBack(place) {
+    back.push(place);
+    if (back.length > MAX_BACK) back.shift();
+    fwd = [];
+  }
   function markEdit() { if (!ready) return; dirty = true; schedule(); }
 
+  /* ------------------------------------------------------------ search */
+  function onSearchCurrent(current) {
+    if (!ready || navigating || typeof current !== "number" || current < 0) return;
+    if (!search) search = { origin: prev ? placeOf(prev) : null, pushed: false };
+    schedule(300);
+  }
+  function endSearch() { search = null; }
+
   function read() {
+    pending = false;
     if (reading) { readAgain = true; return; }
     var key = docKey();
     if (!key) return;
@@ -188,10 +214,16 @@
         // without key events (polling), an edit = same paragraph, different text
         if (!hooked && prev && prev.ps === o.ps && prev.txt !== o.txt) wasDirty = true;
         // a jump that is not the result of typing: the place left behind goes on the back list
-        if (prev && !wasDirty && !skipJump && isJump(prev, o)) {
-          back.push(placeOf(prev));
-          if (back.length > MAX_BACK) back.shift();
-          fwd = [];
+        // (during a search: only the place before the search, once)
+        if (prev && !wasDirty && !skipJump) {
+          if (search) {
+            if (!search.pushed && search.origin && isJump(search.origin, o)) {
+              pushBack(search.origin);
+              search.pushed = true;
+            }
+          } else if (isJump(prev, o)) {
+            pushBack(placeOf(prev));
+          }
         }
         skipJump = false;
         prev = o;
@@ -218,8 +250,11 @@
     return !!t.closest("#editor_sdk");
   }
   function onKey(e) {
-    if (!inDocument(e)) return;
+    if (!inDocument(e)) { flush(); return; }   // typing in the search box, a dialog…
     var k = e.key || "";
+    if (!(e.altKey && (k === "ArrowLeft" || k === "ArrowRight"))) endSearch();
+    // Ctrl+F / Ctrl+H open the search: the place left behind must be known first
+    if ((e.ctrlKey || e.metaKey) && /^[fh]$/i.test(k)) { flush(); return; }
     // Alt+Left / Alt+Right: back / forward (otherwise the editor treats them as plain arrows)
     if (e.altKey && !e.ctrlKey && !e.shiftKey && !e.metaKey && (k === "ArrowLeft" || k === "ArrowRight")) {
       var list = k === "ArrowLeft" ? back : fwd;
@@ -238,6 +273,11 @@
   }
   function onEditEvent(e) { if (inDocument(e)) markEdit(); }
   function onClick(e) { if (!synth && inDocument(e) && e.button !== 2) schedule(DEBOUNCE_CLICK); }
+  function onPress(e) {
+    if (synth) return;
+    if (inDocument(e)) endSearch();   // back in the text: the search is over
+    else flush();                     // the search button, the search bar, a menu…
+  }
 
   /* ------------------------------------------------------------ Ctrl+click on a link */
   // The editor shows a tooltip over a link ("#bookmark" + "Press Ctrl and click link") as soon as
@@ -314,6 +354,7 @@
     if (navigating || !ready) return;
     var from = dir < 0 ? back : fwd, to = dir < 0 ? fwd : back;
     if (!from.length) return;
+    endSearch();
     navigating = true;
     clearTimeout(timer);
     // the place we leave (read now, the last read may be older than the last click)
@@ -356,6 +397,15 @@
       ["paste", "cut", "drop", "compositionend"].forEach(function (ev) { doc.addEventListener(ev, onEditEvent, true); });
       doc.addEventListener("pointerup", onClick, true);
       doc.addEventListener("mouseup", onClick, true);
+      doc.addEventListener("pointerdown", onPress, true);
+      try {
+        var api = window.parent.Asc.editor;
+        api.asc_registerCallback("asc_onSetSearchCurrent", onSearchCurrent);
+        // the plugin can be stopped and started again: the old frame must not stay registered
+        window.addEventListener("pagehide", function () {
+          try { api.asc_unregisterCallback("asc_onSetSearchCurrent", onSearchCurrent); } catch (e) {}
+        });
+      } catch (e) {}
       // on the window, capture phase: runs before the editor's own mouse handlers
       ["pointerdown", "mousedown", "pointerup", "mouseup", "click", "dblclick"].forEach(function (ev) {
         window.parent.addEventListener(ev, onPointer, true);
@@ -433,5 +483,5 @@
 
   // for testing from the developer tools
   window.whereWasI = { read: read, ask: ask, all: loadAll, key: docKey, navigate: navigate,
-    state: function () { return { ready: ready, hooked: hooked, dirty: dirty, back: back.slice(), fwd: fwd.slice(), prev: prev && placeOf(prev) }; } };
+    state: function () { return { ready: ready, hooked: hooked, dirty: dirty, back: back.slice(), fwd: fwd.slice(), prev: prev && placeOf(prev), search: search }; } };
 })(window);

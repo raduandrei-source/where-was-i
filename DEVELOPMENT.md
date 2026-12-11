@@ -36,6 +36,12 @@
 - The editor waits for an answer from every plugin that listens to `onContextMenuShow`: a plugin that returns
   without calling `AddContextMenuItem` hides the items of all the other plugins. Since 1.1.2 the plugin always
   answers, with an empty `items` list when it has nothing to add.
+- A search moves the selection without any key or click in the document, so nothing in the document triggers a
+  read. The plugin registers `asc_onSetSearchCurrent` on the editor API (`window.parent.Asc.editor.asc_registerCallback`,
+  `asc_*` names are not minified); it fires whenever a match is selected. `asc_onSearchEnd` is not the end of a search
+  but "the content changed". The callback is unregistered on `pagehide`, since the plugin can be restarted.
+- The place before a search must be known when the first match is selected: a read still waiting for its delay is
+  done at once on Ctrl+F / Ctrl+H and on any key or click outside the document (search box, search button).
 - The file path comes from `AscDesktopEditor.LocalFileGetSourcePath()` in the editor frame (`window.parent`).
 
 ## Versions and cache
@@ -47,6 +53,10 @@ The `.plugin` package is a zip of the plugin files at its root: `config.json`, `
 `prompt.*`, `prompt-*`, `resources/`. It does not include `README.md`, `DEVELOPMENT.md`, `LICENSE` or `.git`.
 
 ## Tested
+
+1.2.0, 2026-12-11 (test copy): search from page 1 to a match on page 6, Esc, Alt+← back to `docum|entul` on page 1;
+one search with two queries and three matches (page 6 → 1 → 13) leaves a single Back entry, the place before the
+search (`Paragraful |44.`), and Alt+← returns there.
 
 1.1.2, 2026-12-09: with Back/Forward empty, the right-click item of another plugin (Keep Superscript) shows.
 

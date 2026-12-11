@@ -28,6 +28,10 @@ open the file again it asks whether you want to go back there. While you work, A
   there, to the same character, and **Alt+→** forward again, like in a web browser; several jumps can be undone one after the other. The same two commands are in the right-click menu
   (*Back to where you were*, *Forward again*) whenever there is somewhere to go. Moves made while typing do not
   count, and with nothing to go back to Alt+← stays a plain arrow key. The list lasts while the document is open.
+- **Back after a search (1.2).** When a search (Ctrl+F, the search bar's arrows, Enter, the results list) takes you
+  two pages or more away, the place where you were before searching is remembered. One search counts as one jump:
+  however many matches you go through, Alt+← takes you straight back to where you started searching. The search is
+  over once you type or click in the document again.
 - **Leaves the document alone.** Nothing is written into the file and no Undo steps are added. The places are kept
   in the plugin's local storage (at most 400 files; the oldest are dropped).
 
@@ -36,7 +40,7 @@ that have never been saved are not tracked.
 
 ## Install
 
-1. Download `where-was-i-1.1.2.plugin` from the [Releases page](https://github.com/raduandrei-source/where-was-i/releases).
+1. Download `where-was-i-1.2.0.plugin` from the [Releases page](https://github.com/raduandrei-source/where-was-i/releases).
 2. In ONLYOFFICE: **Plugins → Settings → Add plugin** and choose the file.
 
 Or copy the files of this repository into
