@@ -22,7 +22,15 @@
  *   plugin listens to the editor's asc_onSetSearchCurrent (a match is selected: search bar, its
  *   arrows, Enter, the results list). One search is one jump: the place before the search goes on
  *   the back list once, as soon as a match lands two pages or more away, and the matches visited
- *   after it are not added. The search ends when you type or click in the document again. */
+ *   after it are not added. The search ends when you type or click in the document again.
+ * - Alt key tips (1.2.1): the editor shows its key tips (letters over the toolbar) when Alt is
+ *   released without another key having reached it since Alt went down. Alt+Left / Alt+Right are
+ *   taken before the editor sees them, so when Alt came up before the arrow (quick typing) the
+ *   tips came on and the next letters typed ran toolbar commands (styles, formatting) on the text
+ *   just reached. After each Back / Forward the editor is now told that Alt was used with
+ *   another key (a neutral keydown to its own handlers), so the tips stay off.
+ * - The question at opening (1.2.1) draws its own two buttons (the two halves of the bottom band,
+ *   no box) and answers through onWindowMessage. */
 (function (window) {
   "use strict";
 
@@ -261,6 +269,7 @@
       if (ready && (list.length || navigating)) {
         e.preventDefault(); e.stopPropagation(); if (e.stopImmediatePropagation) e.stopImmediatePropagation();
         navigate(k === "ArrowLeft" ? -1 : 1);
+        altUsed();
         return;
       }
     }
@@ -270,6 +279,16 @@
       return;
     }
     if (NAV.test(k)) schedule(); else markEdit();
+  }
+  /* The editor's key tips (HintManager) come on when Alt is released and no other key reached its
+     document keydown handler since Alt went down. The arrow is stopped above, so its keydown is
+     replayed to the editor's jQuery handlers only, as a key with no code: the tips decide they are
+     not wanted, nothing else reacts to it, and the text area never sees it. */
+  function altUsed() {
+    try {
+      var W = window.parent, jq = W.jQuery || W.$;
+      if (jq && jq.Event) jq(W.document).trigger(jq.Event("keydown", { keyCode: 0, which: 0, key: "", altKey: true }));
+    } catch (e) {}
   }
   function onEditEvent(e) { if (inDocument(e)) markEdit(); }
   function onClick(e) { if (!synth && inDocument(e) && e.button !== 2) schedule(DEBOUNCE_CLICK); }
@@ -447,27 +466,32 @@
       isVisual: true,
       isModal: true,
       EditorsSupport: ["word"],
-      size: [440, 140],
-      buttons: [{ text: "Go there", primary: true }, { text: "Not now", primary: false }]
+      size: [440, 176],
+      buttons: []
     });
+    // the window draws its own two buttons and sends the choice (0 = go there, 1 = not now)
+    win.attachEvent("onWindowMessage", function (m) { answer(m && m.choice === 0 ? 0 : 1); });
+  }
+
+  function answer(id) {
+    if (!win) return;
+    try { win.close(); } catch (e) {}
+    win = null;
+    if (id === 0 && mark) {
+      cmd(goPlace, { mark: mark }).then(function (o) {
+        if (!o || typeof o.pos !== "number") { ready = true; return; }
+        setTimeout(function () {
+          cmd(moveTo, { pos: o.pos }).then(function () { ready = true; });
+        }, 250);
+      });
+    } else {
+      ready = true;
+    }
   }
 
   P.button = function (id, windowId) {
-    if (win && windowId == win.id) {
-      try { win.close(); } catch (e) {}
-      win = null;
-      if (id === 0 && mark) {
-        cmd(goPlace, { mark: mark }).then(function (o) {
-          if (!o || typeof o.pos !== "number") { ready = true; return; }
-          setTimeout(function () {
-            cmd(moveTo, { pos: o.pos }).then(function () { ready = true; });
-          }, 250);
-        });
-      } else {
-        ready = true;
-      }
-      return;
-    }
+    // the window's own close (×) comes here
+    if (win && windowId == win.id) { answer(id); return; }
     if (windowId) { P.executeMethod("CloseWindow", [windowId]); return; }
   };
 

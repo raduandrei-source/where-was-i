@@ -42,6 +42,19 @@
   but "the content changed". The callback is unregistered on `pagehide`, since the plugin can be restarted.
 - The place before a search must be known when the first match is selected: a read still waiting for its delay is
   done at once on Ctrl+F / Ctrl+H and on any key or click outside the document (search box, search button).
+- Alt key tips: the editor's `HintManager` (`web-apps/apps/common/main/lib/controller/HintManager.js`) sets
+  `_needShow` on every jQuery `keydown` on the editor document (true only for Alt itself) and shows the tips on the
+  Alt `keyup` if `_needShow` is still true. Because the arrow of Alt+Left / Alt+Right is stopped in the capture phase,
+  `_needShow` stayed true from the Alt keydown; if Alt came up before the arrow, the tips came on, focus went to the
+  toolbar and the next letters typed ran toolbar commands (styles) on the text just reached. Since 1.2.1 the plugin
+  triggers a jQuery-only `keydown` with `keyCode: 0` on `window.parent.document` after each Back / Forward
+  (`altUsed()`): `_needShow` becomes false, no other handler reacts to code 0, and the text area never sees it.
+- The question window has no editor buttons (`buttons: []`); it draws the two halves of its bottom band itself and
+  answers with `Asc.plugin.sendToPlugin("onWindowMessage", {choice})`, received through
+  `PluginWindow.attachEvent("onWindowMessage", …)`. The window's own × still calls `Asc.plugin.button(-1, windowId)`.
+- `asc_pluginStop` on a background plugin puts it on the editor's `asc_plugins_background_stopped` list
+  (localStorage), so it stays off in new tabs; `asc_pluginRun` takes it off again. A plugin restarted in an open
+  tab may load the old `index.html` from the cache; a newly opened document loads the current files.
 - The file path comes from `AscDesktopEditor.LocalFileGetSourcePath()` in the editor frame (`window.parent`).
 
 ## Versions and cache
@@ -53,6 +66,11 @@ The `.plugin` package is a zip of the plugin files at its root: `config.json`, `
 `prompt.*`, `prompt-*`, `resources/`. It does not include `README.md`, `DEVELOPMENT.md`, `LICENSE` or `.git`.
 
 ## Tested
+
+1.2.1, 2026-12-11 (copies of a 147-page thesis): Back, Forward, Back with Alt released before the arrow, no key tips,
+focus stays in the text, each lands on the right place; letters typed after Back go into the text with the
+paragraph's style unchanged; Alt pressed alone still shows the key tips. The question window: click on *Go there*
+(lands on the saved character), Esc (closes, document untouched).
 
 1.2.0, 2026-12-11 (test copy): search from page 1 to a match on page 6, Esc, Alt+← back to `docum|entul` on page 1;
 one search with two queries and three matches (page 6 → 1 → 13) leaves a single Back entry, the place before the

@@ -17,8 +17,9 @@ open the file again it asks whether you want to go back there. While you work, A
 - **Remembers the last edit.** Typing, Enter, Backspace, Delete, paste, cut and Ctrl+Z / Ctrl+Y count as editing;
   just moving the cursor does not. If a file has not been edited yet, the last cursor place is kept instead.
 - **Asks when you open the file.** A small window shows the text around the place (the cursor marked in red), the
-  date and the page. **Go there** moves the cursor to that exact character and scrolls the page; **Not now** leaves
-  the document at the top. Nothing is asked when the place is at the very beginning of the document.
+  date and the page. The bottom band is split in two: click the left half, **Go there**, to move the cursor to that
+  exact character and scroll the page, or the right half, **Not now**, to leave the document at the top (Enter and
+  Esc do the same). Nothing is asked when the place is at the very beginning of the document.
 - **Finds the place even if the text moved.** The 40 characters before and after the cursor are searched and the
   match nearest to the old position wins, so text added or removed above the place does not matter. If that text is
   gone, the cursor goes to the old position.
@@ -32,6 +33,10 @@ open the file again it asks whether you want to go back there. While you work, A
   two pages or more away, the place where you were before searching is remembered. One search counts as one jump:
   however many matches you go through, Alt+← takes you straight back to where you started searching. The search is
   over once you type or click in the document again.
+- **Back without touching the text (1.2.1).** If you let go of Alt before the arrow key, the editor used to switch
+  on its Alt key tips (the letters over the toolbar), and the next letters you typed ran toolbar commands, such as
+  a style, on the text you had just reached. Back and Forward now keep the key tips off; Alt pressed on its own still
+  shows them as usual.
 - **Leaves the document alone.** Nothing is written into the file and no Undo steps are added. The places are kept
   in the plugin's local storage (at most 400 files; the oldest are dropped).
 
@@ -40,7 +45,7 @@ that have never been saved are not tracked.
 
 ## Install
 
-1. Download `where-was-i-1.2.0.plugin` from the [Releases page](https://github.com/raduandrei-source/where-was-i/releases).
+1. Download `where-was-i-1.2.1.plugin` from the [Releases page](https://github.com/raduandrei-source/where-was-i/releases).
 2. In ONLYOFFICE: **Plugins → Settings → Add plugin** and choose the file.
 
 Or copy the files of this repository into
