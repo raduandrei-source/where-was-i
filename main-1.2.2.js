@@ -29,6 +29,8 @@
  *   tips came on and the next letters typed ran toolbar commands (styles, formatting) on the text
  *   just reached. After each Back / Forward the editor is now told that Alt was used with
  *   another key (a neutral keydown to its own handlers), so the tips stay off.
+ * - No search when going to a place (1.2.2): the place is found by matching the remembered text
+ *   against the paragraphs' own text, so the search bar keeps its results and nothing turns yellow.
  * - The question at opening (1.2.1) draws its own two buttons (the two halves of the bottom band,
  *   no box) and answers through onWindowMessage. */
 (function (window) {
@@ -133,28 +135,58 @@
   }
 
   /* Runs inside the editor. Moves the caret to the remembered place.
-   * The end of a Search result is exactly the caret place after the found text, so the
-   * text before the caret is searched (next to the match of before+after nearest to the
-   * old position); with no text before, the start of the text after is used. */
+   * No search (1.2.2): ApiDocument.Search runs the editor's own search engine, which replaces the
+   * results of the search bar and, while the bar is open, paints the found text yellow. The place
+   * is found in the text of the paragraphs instead (GetAllParagraphs + GetText, ~80 ms for 150
+   * pages): the paragraph holding before+after (or only before, or only after) nearest to the old
+   * position, then the caret position is counted from the paragraph start as in readPlace. */
   function goPlace() {
     var m = Asc.scope.mark, d = Api.GetDocument();
     var b = m.before || "", a = m.after || "";
-    function find(text) { try { return d.Search(text, true) || []; } catch (e) { return []; } }
-    function nearest(list, pos) {
+    function len(x, y) { var r = d.GetRange(x, y); return r ? (r.GetText() || "").length : -1; }
+    function advance(x, n) {
+      if (n <= 0) return x;
+      var lo = x + n, hi = x + n + 32;
+      while (len(x, hi) >= 0 && len(x, hi) < n && hi < x + 8 * n + 256) hi += hi - x;
+      while (lo < hi) { var mid = (lo + hi) >> 1; if (len(x, mid) >= n) hi = mid; else lo = mid + 1; }
+      return lo;
+    }
+    var paras = [], texts = [], starts = [];
+    try { paras = d.GetAllParagraphs() || []; } catch (e) { paras = []; }
+    for (var k = 0; k < paras.length; k++) {
+      var t = "";
+      try { t = (paras[k].GetText() || "").replace(/\r?\n$/, ""); } catch (e) {}
+      texts.push(t);
+    }
+    function startOf(k) {
+      if (starts[k] === undefined) {
+        var r = null;
+        try { r = paras[k].GetRange(); } catch (e) {}
+        starts[k] = r ? r.GetStartPos() : -1;
+      }
+      return starts[k];
+    }
+    // the occurrence of text (the caret "shift" characters after its start) nearest to m.pos
+    function locate(text, shift) {
       var best = null, dist = Infinity;
-      for (var i = 0; i < list.length; i++) {
-        var dd = Math.abs(list[i].GetStartPos() - pos);
-        if (dd < dist) { dist = dd; best = list[i]; }
+      for (var k = 0; k < texts.length; k++) {
+        var i = texts[k].indexOf(text);
+        while (i >= 0) {
+          var ps = startOf(k);
+          if (ps >= 0) {
+            var dd = Math.abs(ps + i + shift - m.pos);
+            if (dd < dist) { dist = dd; best = { ps: ps, off: i + shift }; }
+          }
+          i = texts[k].indexOf(text, i + 1);
+        }
       }
       return best;
     }
-    var target = -1, how = "found", r;
-    if ((b + a).length >= 6 && (r = nearest(find(b + a), m.pos - b.length))) {
-      var rb = b ? nearest(find(b), r.GetStartPos()) : null;
-      target = rb ? rb.GetEndPos() : r.GetStartPos();
-    }
-    if (target < 0 && b.length >= 12 && (r = nearest(find(b), m.pos - b.length))) target = r.GetEndPos();
-    if (target < 0 && a.length >= 12 && (r = nearest(find(a), m.pos))) target = r.GetStartPos();
+    var target = -1, how = "found", hit = null;
+    if ((b + a).length >= 6) hit = locate(b + a, b.length);
+    if (!hit && b.length >= 12) hit = locate(b, b.length);
+    if (!hit && a.length >= 12) hit = locate(a, 0);
+    if (hit) target = advance(hit.ps, hit.off);
     if (target < 0) {
       var end = d.GetRange().GetEndPos();
       target = Math.max(0, Math.min(m.pos, end - 1)); how = "approx";

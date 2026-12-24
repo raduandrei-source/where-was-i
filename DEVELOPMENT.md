@@ -7,8 +7,12 @@
   the last action.
 - With a plain cursor (no selection) `GetRangeBySelect()` only gives the start of the paragraph. The cursor offset is
   worked out from `GetCurrentSentence("before")` and `GetCurrentSentence("after")`.
-- Document positions are not text offsets: every boundary between runs takes a position of its own. The end of a
-  `Search` result is exactly the cursor place after the found text, so the place is restored with `Search`.
+- Document positions are not text offsets: every boundary between runs takes a position of its own. The position
+  "n characters after the paragraph start" is found by a binary search on `GetRange(start, x).GetText().length`.
+- Do not use `ApiDocument.Search` / `ApiParagraph.Search` to find a place: they run the editor's own search engine,
+  which replaces the search bar's results and, while the bar is open, paints the found text yellow (it goes away
+  later). Since 1.2.2 the place is found in `GetAllParagraphs()` + `GetText()` (about 80 ms for 150 pages, 1100
+  paragraphs): the paragraph holding before+after (else before, else after) nearest to the old position.
 - After `MoveCursorToPos` the editor scrolls just enough to show the cursor, so the line ends up at the bottom edge.
   The plugin first moves about 1100 characters further down, then back, so the line lands well inside the view.
 - Back / Forward: the place is read 350 ms after a click (1.2 s after a key); a move of more than 4000
@@ -66,6 +70,10 @@ The `.plugin` package is a zip of the plugin files at its root: `config.json`, `
 `prompt.*`, `prompt-*`, `resources/`. It does not include `README.md`, `DEVELOPMENT.md`, `LICENSE` or `.git`.
 
 ## Tested
+
+1.2.2, 2026-12-11 (copy of the thesis): search bar open on "peisa" (3/33), click in the text, Alt+← back to the
+paragraph left before the search: nothing turns yellow, the bar keeps "peisa" and its ↓ arrow selects the next
+"peisa". Back to the middle of a word (`următ|or.`), Forward, Back again: exact place each time.
 
 1.2.1, 2026-12-11 (copies of a 147-page thesis): Back, Forward, Back with Alt released before the arrow, no key tips,
 focus stays in the text, each lands on the right place; letters typed after Back go into the text with the

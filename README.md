@@ -20,8 +20,8 @@ open the file again it asks whether you want to go back there. While you work, A
   date and the page. The bottom band is split in two: click the left half, **Go there**, to move the cursor to that
   exact character and scroll the page, or the right half, **Not now**, to leave the document at the top (Enter and
   Esc do the same). Nothing is asked when the place is at the very beginning of the document.
-- **Finds the place even if the text moved.** The 40 characters before and after the cursor are searched and the
-  match nearest to the old position wins, so text added or removed above the place does not matter. If that text is
+- **Finds the place even if the text moved.** The 40 characters before and after the cursor are looked up in the
+  text of the paragraphs and the match nearest to the old position wins, so text added or removed above the place does not matter. If that text is
   gone, the cursor goes to the old position.
 - **Back and Forward (1.1).** When the cursor jumps (you follow a link, for instance to a glossary or a footnote
   section, click an entry in the table of contents, press Ctrl+End, or click two pages away), the place you left is
@@ -37,6 +37,9 @@ open the file again it asks whether you want to go back there. While you work, A
   on its Alt key tips (the letters over the toolbar), and the next letters you typed ran toolbar commands, such as
   a style, on the text you had just reached. Back and Forward now keep the key tips off; Alt pressed on its own still
   shows them as usual.
+- **Leaves your search alone (1.2.2).** Going back used the editor's own search to find the place, so with the
+  search bar open the text of the place turned yellow for a while and the bar's results were replaced. The place is
+  now found without searching: nothing is highlighted and the search bar keeps its results.
 - **Leaves the document alone.** Nothing is written into the file and no Undo steps are added. The places are kept
   in the plugin's local storage (at most 400 files; the oldest are dropped).
 
@@ -45,7 +48,7 @@ that have never been saved are not tracked.
 
 ## Install
 
-1. Download `where-was-i-1.2.1.plugin` from the [Releases page](https://github.com/raduandrei-source/where-was-i/releases).
+1. Download `where-was-i-1.2.2.plugin` from the [Releases page](https://github.com/raduandrei-source/where-was-i/releases).
 2. In ONLYOFFICE: **Plugins → Settings → Add plugin** and choose the file.
 
 Or copy the files of this repository into
